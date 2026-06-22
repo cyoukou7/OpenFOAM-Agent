@@ -55,6 +55,15 @@ def build_report(case_path: str, run_id: str = "run-001") -> str:
         llm_summary="(LLM summary will be generated at report time)",
     )
 
+    # ── Benchmark section ──
+    bench_iters = db.get_iterations_by_phase("benchmark")
+    if bench_iters:
+        bench_data = _build_benchmark_section(bench_iters)
+        html = html.replace(
+            '<div class="card">\n        <h2>AI Analysis Summary</h2>',
+            bench_data + '\n    <div class="card">\n        <h2>AI Analysis Summary</h2>'
+        )
+
     report_path = case_dir / ".optimize" / "report.html"
     report_path.write_text(html)
     return str(report_path)
@@ -73,5 +82,49 @@ def _build_summary(db: StateDB, iterations: list) -> list[dict]:
     if timing_trend:
         summary.append({"label": "Time/Iter (s)", "final": f"{timing_trend[-1]:.1f}",
                         "change": f"{timing_trend[-1] - timing_trend[0]:+.1f}"})
+    bench_rmse = db.get_metric_trend("rmse")
+    if bench_rmse:
+        summary.append({"label": "Benchmark RMSE", "final": f"{bench_rmse[-1]:.4f}",
+                        "change": f"{bench_rmse[-1] - bench_rmse[0]:+.4f}"})
     summary.append({"label": "Iterations", "final": str(len(iterations)), "change": ""})
     return summary
+
+
+def _build_benchmark_section(bench_iters: list) -> str:
+    """Generate HTML for benchmark results."""
+    rows = ""
+    for it in bench_iters:
+        try:
+            m = json.loads(it.get("metrics_json", "{}"))
+        except (json.JSONDecodeError, TypeError):
+            m = {}
+        pp = m.get("per_point", [])
+        for p in pp[:20]:
+            rows += (
+                f'<tr style="background:#fafafa;">'
+                f'<td style="padding:4px 8px;">{p["index"]}</td>'
+                f'<td style="padding:4px 8px;">({p["x"]:.3f}, {p["y"]:.3f}, {p["z"]:.3f})</td>'
+                f'<td style="padding:4px 8px;text-align:right;">{p["target"]:.2f}</td>'
+                f'<td style="padding:4px 8px;text-align:right;">{p["actual"]:.2f}</td>'
+                f'<td style="padding:4px 8px;text-align:right;color:{"#22c55e" if p["rel_error"] <= 0.02 else "#ef4444"};">'
+                f'{p["rel_error"]*100:.1f}%</td></tr>'
+            )
+        rows += (
+            f'<tr style="font-weight:bold;border-top:2px solid #333;">'
+            f'<td colspan="3" style="padding:8px;">Summary</td>'
+            f'<td style="padding:8px;text-align:right;">RMSE: {m.get("rmse", 0):.4f}</td>'
+            f'<td style="padding:8px;text-align:right;">Max: {m.get("max_error", 0):.4f}</td></tr>'
+        )
+    return (
+        '<div class="card">\n'
+        '    <h2>Benchmark Results</h2>\n'
+        '    <table style="width:100%; border-collapse:collapse; margin:1rem 0;">\n'
+        '        <tr style="background:#f5f5f5;">'
+        '<th style="padding:8px;text-align:left;">#</th>'
+        '<th style="padding:8px;text-align:left;">Position</th>'
+        '<th style="padding:8px;text-align:right;">Target</th>'
+        '<th style="padding:8px;text-align:right;">Actual</th>'
+        '<th style="padding:8px;text-align:right;">Error</th></tr>\n'
+        f'{rows}\n'
+        '    </table>\n</div>\n'
+    )
