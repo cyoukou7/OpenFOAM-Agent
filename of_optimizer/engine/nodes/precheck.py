@@ -8,6 +8,16 @@ def precheck_node(state: OptimizationState) -> OptimizationState:
     """Phase 0: Validate case structure, backup config, initialize run."""
     case_dir = Path(state["case_path"])
 
+    # Accept 0.orig as fallback for decomposed cases
+    zero_dir = case_dir / "0"
+    zero_orig = case_dir / "0.orig"
+    if not zero_dir.exists() and zero_orig.exists():
+        try:
+            zero_dir.symlink_to(zero_orig, target_is_directory=True)
+        except OSError:
+            import shutil as _shutil
+            _shutil.copytree(str(zero_orig), str(zero_dir), dirs_exist_ok=True)
+
     required = ["system", "constant", "0"]
     missing = [d for d in required if not (case_dir / d).exists()]
     if missing:

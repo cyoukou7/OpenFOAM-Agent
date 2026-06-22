@@ -80,8 +80,8 @@ def mesh(case_path: str, apply: bool):
 @click.option("--log-file", type=click.Path(exists=True), required=True,
               help="Path to solver log file for analysis")
 def stability(case_path: str, log_file: str):
-    """Analyze solver log for stability issues and suggest tuning."""
-    from of_optimizer.modules.stability import parse_solver_log, diagnose
+    """Analyze solver log for stability issues and suggest tuning (multi-region aware)."""
+    from of_optimizer.modules.stability import parse_solver_log, diagnose, read_all_fv_config
 
     log_text = Path(log_file).read_text()
     parsed = parse_solver_log(log_text)
@@ -97,20 +97,28 @@ def stability(case_path: str, log_file: str):
         ce_display = ce[-3:] if len(ce) >= 3 else ce
         click.echo(f"  Continuity errors: {[f'{v:.2e}' for v in ce_display]}")
 
-    current_fv = {}
-    fv_path = Path(case_path) / "system" / "fvSolution"
-    if fv_path.exists():
-        current_fv = {"relaxationFactors": {"p": 0.3, "U": 0.7, "h": 0.5},
-                      "SIMPLE": {"nCorrectors": 2, "nNonOrthogonalCorrectors": 0}}
+    # ── Read per-region config ──
+    regions_cfg = read_all_fv_config(case_path)
+    fluid = regions_cfg.get("fluid_region")
+    solids = regions_cfg.get("solid_regions", [])
+    click.echo(f"\n  Regions: fluid={fluid}, solids={solids}")
 
-    actions = diagnose(log_text, current_fv)
+    # Show current relaxation factors per region
+    for name in regions_cfg.get("regions", []):
+        cfg = regions_cfg["config"].get(name, {})
+        sol = cfg.get("fvSolution", {})
+        relax = sol.get("relaxationFactors", {})
+        if relax:
+            click.echo(f"  {name} relaxationFactors: {json.dumps(relax)}")
+
+    actions = diagnose(log_text, regions_cfg)
     if not actions:
         click.echo("\nNo stability issues detected.")
         return
 
-    click.echo(f"\n=== Issues ({len(actions)}) ===")
+    click.echo(f"\n=== Issues & Suggestions ({len(actions)}) ===")
     for a in actions:
-        click.echo(f"  - {a.get('reason')}")
+        click.echo(f"  [{a.get('region', '?')}] {a.get('reason')}")
         click.echo(f"    {a.get('parameter')}: {a.get('old')} -> {a.get('new')}")
         click.echo(f"    File: {a.get('file')}")
 
@@ -159,22 +167,73 @@ def optimize(case_path: str, max_iter: int, confirm: bool):
         app = build_graph(checkpointer)
         config = {"configurable": {"thread_id": case_dir.name}}
 
-        for event in app.stream(state, config):
-            for node_name, node_state in event.items():
-                click.echo(f"[{node_name}] phase={node_state.get('phase', '?')}")
+        # Process stream with interrupt/resume handling
+        stream_input = state
+        while True:
+            interrupted = False
+            for event in app.stream(stream_input, config):
+                for node_name, node_state in event.items():
+                    if node_name == "__interrupt__":
+                        interrupted = True
+                        interrupt_data = node_state
+                        # interrupt_data can be: tuple(Interrupt_obj,), tuple(), or Interrupt
+                        msg = ""
+                        interrupt_items: list[dict] = []
+                        if isinstance(interrupt_data, tuple) and interrupt_data:
+                            first = interrupt_data[0]
+                            if hasattr(first, "value"):
+                                if isinstance(first.value, dict):
+                                    interrupt_items = [first.value]
+                                    msg = first.value.get("message", "")
+                                elif isinstance(first.value, (list, tuple)):
+                                    interrupt_items = list(first.value)
+                            elif isinstance(first, dict):
+                                interrupt_items = [first]
+                                msg = first.get("message", "")
+                        elif hasattr(interrupt_data, "value"):
+                            interrupt_items = [interrupt_data.value] if isinstance(interrupt_data.value, dict) else []
+                            msg = interrupt_items[0].get("message", "") if interrupt_items else ""
 
-                pending = node_state.get("pending_confirmations", [])
-                if pending and confirm:
-                    for item in pending:
-                        click.echo(f"\n  [{item.get('type', '?').upper()}] {item.get('message', '')}")
-                        if item.get("type") == "fatal":
-                            click.echo("  Fatal error - stopping. Fix manually and resume.")
-                            return
-                        answer = click.confirm("  Apply suggestions?", default=True)
-                        if answer:
-                            click.echo("  Confirmed, continuing...")
-                        else:
-                            click.echo("  Skipped, continuing...")
+                        click.echo(f"[interrupt] {msg}")
+                        for item in interrupt_items:
+                            if item.get("type") == "fatal":
+                                click.echo(f"  P0/Fatal: {item.get('message', '')}")
+                                if item.get("issues"):
+                                    for iss in item["issues"]:
+                                        click.echo(f"    - {iss}")
+                                click.echo("  Manual fix required before resuming. Stopping.")
+                                return
+                            if confirm:
+                                answer = click.confirm("  Continue?", default=True)
+                                if not answer:
+                                    click.echo("  Cancelled by user.")
+                                    return
+                        break
+
+                    click.echo(f"[{node_name}] phase={node_state.get('phase', '?')}")
+
+                    pending = node_state.get("pending_confirmations", [])
+                    if pending and confirm:
+                        for item in pending:
+                            click.echo(f"\n  [{item.get('type', '?').upper()}] {item.get('message', '')}")
+                            if item.get("type") == "fatal":
+                                click.echo("  Fatal error - stopping. Fix manually and resume.")
+                                return
+                            answer = click.confirm("  Apply suggestions?", default=True)
+                            if answer:
+                                click.echo("  Confirmed, continuing...")
+                            else:
+                                click.echo("  Skipped, continuing...")
+
+                    if node_state.get("completed"):
+                        interrupted = False  # Done
+                if interrupted:
+                    break
+            # Resume from interrupt with None input
+            if interrupted:
+                stream_input = None  # LangGraph resumes with None input
+                continue
+            break  # Normal completion
 
         click.echo(f"\nOptimization complete. Report: {optimize_dir / 'report.html'}")
 

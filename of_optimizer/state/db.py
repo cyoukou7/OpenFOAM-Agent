@@ -42,7 +42,7 @@ class StateDB:
 
     def record_iteration(self, record: IterationRecord):
         self.conn.execute(
-            "INSERT INTO iteration (id, run_id, seq, phase, metrics_json, llm_analysis, actions_json, success) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO iteration (id, run_id, seq, phase, metrics_json, llm_analysis, actions_json, success) VALUES (?,?,?,?,?,?,?,?)",
             (record.id, record.run_id, record.seq, record.phase,
              record.metrics_json, record.llm_analysis, record.actions_json, record.success)
         )

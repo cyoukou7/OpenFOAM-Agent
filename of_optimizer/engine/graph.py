@@ -43,4 +43,4 @@ def build_graph(checkpointer: SqliteSaver) -> StateGraph:
     graph.add_edge("convergence_verify", "generate_report")
     graph.add_edge("generate_report", END)
 
-    return graph.compile(checkpointer=checkpointer, interrupt_before=["mesh_optimize"])
+    return graph.compile(checkpointer=checkpointer)
