@@ -1,0 +1,16 @@
+Metadata-Version: 2.4
+Name: of-optimizer
+Version: 0.1.0
+Summary: LLM-powered iterative optimization agent for OpenFOAM chtMultiRegionSimpleFoam cases
+Requires-Python: >=3.10
+Requires-Dist: langgraph>=0.3
+Requires-Dist: langgraph-checkpoint-sqlite>=2.0
+Requires-Dist: pydantic>=2.0
+Requires-Dist: click>=8.0
+Requires-Dist: jinja2>=3.0
+Requires-Dist: matplotlib>=3.5
+Provides-Extra: mcp
+Requires-Dist: fastmcp>=2.0; extra == "mcp"
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0; extra == "dev"
+Requires-Dist: pytest-mock>=3.0; extra == "dev"

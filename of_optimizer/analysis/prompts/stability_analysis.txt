@@ -1,0 +1,10 @@
+You are an OpenFOAM solver stability expert. Analyze the following chtMultiRegionSimpleFoam log for convergence issues.
+
+Solver log excerpt:
+{log_excerpt}
+
+Current fvSolution settings:
+{fv_solution}
+
+Diagnose the stability problem and suggest fvSolution/fvSchemes parameter changes. Reply in JSON:
+{"diagnosis": "...", "changes": [{"file": "...", "parameter": "...", "old": ..., "new": ..., "reason": "..."}], "risk": "???"}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ case_name }} - OpenFOAM Optimization Report</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 1200px; margin: 0 auto; padding: 2rem; }
+        .card { border: 1px solid #e0e0e0; border-radius: 8px; padding: 1.5rem; margin: 1rem 0; }
+        .metrics { display: flex; gap: 1rem; flex-wrap: wrap; }
+        .metric { flex: 1; min-width: 200px; }
+        .metric-value { font-size: 2rem; font-weight: bold; }
+        .improved { color: #22c55e; }
+        .degraded { color: #ef4444; }
+        .timeline { overflow-x: auto; white-space: nowrap; padding: 1rem 0; }
+        .timeline-item { display: inline-block; border: 1px solid #ddd; border-radius: 6px; padding: 0.5rem 1rem; margin: 0 0.5rem; }
+        details { margin: 1rem 0; }
+    </style>
+</head>
+<body>
+    <h1>{{ case_name }} Optimization Report</h1>
+    <p>Solver: {{ solver }} | Run: {{ run_id }} | {{ created_at }}</p>
+    <div class="card">
+        <h2>Summary</h2>
+        <div class="metrics">{% for m in summary_metrics %}<div class="metric"><div class="metric-label">{{ m.label }}</div><div class="metric-value">{{ m.final }} <small>{{ m.change }}</small></div></div>{% endfor %}</div>
+    </div>
+    <div class="card">
+        <h2>Iteration Timeline</h2>
+        <div class="timeline">{% for item in timeline %}<div class="timeline-item">{{ item.phase }} #{{ item.seq }}: {{ item.action }}</div>{% endfor %}</div>
+    </div>
+    <div class="card">
+        <h2>Trends</h2>
+        {{ trend_svgs | join('\n') }}
+    </div>
+    <div class="card">
+        <h2>Iteration Details</h2>
+        {% for iter in iterations %}
+        <details><summary>Iteration {{ iter.seq }} ?{{ iter.phase }}</summary><pre>{{ iter.detail }}</pre></details>
+        {% endfor %}
+    </div>
+    <div class="card">
+        <h2>AI Analysis Summary</h2>
+        <p>{{ llm_summary }}</p>
+    </div>
+</body>
+</html>

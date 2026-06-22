@@ -1,0 +1,10 @@
+You are an OpenFOAM mesh quality expert. Analyze the following checkMesh output for a chtMultiRegionSimpleFoam case.
+
+checkMesh output:
+{checkmesh_output}
+
+Issues detected:
+{issues}
+
+Provide diagnosis and snappyHexMeshDict parameter changes. Reply in JSON:
+{"diagnosis": "...", "changes": [{"file": "...", "parameter": "...", "old": ..., "new": ..., "reason": "..."}], "risk": "???"}
