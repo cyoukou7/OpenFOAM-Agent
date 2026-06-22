@@ -6,6 +6,7 @@ from of_optimizer.engine.nodes.mesh_optimize import mesh_optimize_node
 from of_optimizer.engine.nodes.stability_optimize import stability_optimize_node
 from of_optimizer.engine.nodes.efficiency_optimize import efficiency_optimize_node
 from of_optimizer.engine.nodes.convergence_verify import convergence_verify_node
+from of_optimizer.engine.nodes.generate_report import generate_report_node
 
 
 def create_initial_state(case_path: str, max_iter: int = 10,
@@ -22,11 +23,6 @@ def create_initial_state(case_path: str, max_iter: int = 10,
         analysis_results={},
         completed=False,
     )
-
-
-def generate_report_node(state: OptimizationState) -> OptimizationState:
-    state["completed"] = True
-    return state
 
 
 def build_graph(checkpointer: SqliteSaver) -> StateGraph:
