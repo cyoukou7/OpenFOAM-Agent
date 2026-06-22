@@ -1,0 +1,211 @@
+import click
+import json
+from pathlib import Path
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from of_optimizer.engine.graph import build_graph, create_initial_state
+
+
+@click.group()
+def main():
+    """of-optimizer: OpenFOAM chtMultiRegionSimpleFoam iterative optimization agent."""
+    pass
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+def check(case_path: str):
+    """Check case preprocessing settings and mesh quality (checkMesh)."""
+    from of_optimizer.modules.mesh import check as check_mesh
+
+    metrics = check_mesh(case_path)
+    click.echo(f"Cells: {metrics.overall.get('nCells')}")
+    click.echo(f"Faces: {metrics.overall.get('nFaces')}")
+    click.echo(f"Internal faces: {metrics.overall.get('nInternalFaces')}")
+    click.echo(f"Max non-orthogonality: {metrics.overall.get('maxNonOrthogonality')}")
+    click.echo(f"Max skewness: {metrics.overall.get('maxSkewness')}")
+    click.echo(f"Max aspect ratio: {metrics.overall.get('maxAspectRatio')}")
+    if metrics.issues:
+        click.echo("\nIssues:")
+        for issue in metrics.issues:
+            click.echo(f"  {issue}")
+    click.echo(
+        f"\nP0 (fatal, skew>4): {metrics.has_p0_issue()}, "
+        f"P1 (severe, non-ortho>70): {metrics.has_p1_issue()}, "
+        f"P2 (moderate, non-ortho 60-70): {metrics.has_p2_issue()}"
+    )
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+@click.option("--apply/--dry-run", default=False, help="Apply auto-fix suggestions (default: dry-run)")
+def mesh(case_path: str, apply: bool):
+    """Run mesh check and suggest/apply auto-fix improvements."""
+    from of_optimizer.modules.mesh import check as check_mesh, auto_fix
+
+    metrics = check_mesh(case_path)
+    click.echo("=== Mesh Check ===")
+    click.echo(f"Cells: {metrics.overall.get('nCells')}")
+    click.echo(f"Max non-orthogonality: {metrics.overall.get('maxNonOrthogonality')}")
+    click.echo(f"Max skewness: {metrics.overall.get('maxSkewness')}")
+    click.echo(f"Max aspect ratio: {metrics.overall.get('maxAspectRatio')}")
+
+    fix_result = auto_fix(case_path, metrics)
+    if fix_result.get("skipped"):
+        click.echo(f"\nSkipped: {fix_result['skipped']}")
+        return
+
+    changes = fix_result.get("changes", [])
+    if not changes:
+        click.echo("\nNo mesh improvements suggested.")
+        return
+
+    click.echo(f"\n=== Suggested Changes ({len(changes)}) ===")
+    for c in changes:
+        click.echo(f"  - {c.get('parameter')}: {c.get('action')}")
+
+    if apply:
+        from of_optimizer.modules.mesh import apply_suggestion
+        result = apply_suggestion(case_path, changes)
+        for r in result.get("results", []):
+            status = r.get("status", "unknown")
+            click.echo(f"  {r.get('parameter', '?')}: {status}")
+        click.echo("\nChanges applied. Re-run checkMesh to verify.")
+    else:
+        click.echo("\nUse --apply to apply these changes.")
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+@click.option("--log-file", type=click.Path(exists=True), required=True,
+              help="Path to solver log file for analysis")
+def stability(case_path: str, log_file: str):
+    """Analyze solver log for stability issues and suggest tuning."""
+    from of_optimizer.modules.stability import parse_solver_log, diagnose
+
+    log_text = Path(log_file).read_text()
+    parsed = parse_solver_log(log_text)
+
+    click.echo("=== Solver Log Analysis ===")
+    residuals = parsed.get("residuals", {})
+    for var, vals in residuals.items():
+        final_vals = vals[-3:] if len(vals) >= 3 else vals
+        click.echo(f"  {var}: {[f'{v:.2e}' for v in final_vals]}")
+
+    ce = parsed.get("continuity_errors", [])
+    if ce:
+        ce_display = ce[-3:] if len(ce) >= 3 else ce
+        click.echo(f"  Continuity errors: {[f'{v:.2e}' for v in ce_display]}")
+
+    current_fv = {}
+    fv_path = Path(case_path) / "system" / "fvSolution"
+    if fv_path.exists():
+        current_fv = {"relaxationFactors": {"p": 0.3, "U": 0.7, "h": 0.5},
+                      "SIMPLE": {"nCorrectors": 2, "nNonOrthogonalCorrectors": 0}}
+
+    actions = diagnose(log_text, current_fv)
+    if not actions:
+        click.echo("\nNo stability issues detected.")
+        return
+
+    click.echo(f"\n=== Issues ({len(actions)}) ===")
+    for a in actions:
+        click.echo(f"  - {a.get('reason')}")
+        click.echo(f"    {a.get('parameter')}: {a.get('old')} -> {a.get('new')}")
+        click.echo(f"    File: {a.get('file')}")
+
+    click.echo("\nRun 'of-optimizer optimize' to apply these automatically, or edit files manually.")
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+@click.option("--log-file", type=click.Path(exists=True), required=True,
+              help="Path to solver log file for timing analysis")
+@click.option("--n-procs", type=int, default=4, help="Target number of processors (default: 4)")
+def efficiency(case_path: str, log_file: str, n_procs: int):
+    """Analyze solver performance and suggest efficiency improvements."""
+    from of_optimizer.modules.efficiency import measure_per_iter_time, suggest_decompose_par
+
+    log_text = Path(log_file).read_text()
+    avg_time = measure_per_iter_time(log_text)
+
+    click.echo("=== Efficiency Analysis ===")
+    click.echo(f"Average time per iteration: {avg_time:.2f}s")
+
+    suggestion = suggest_decompose_par(case_path, n_procs)
+    click.echo(f"\nSuggested decomposition: {suggestion['method']} with {n_procs} subdomains")
+    click.echo(f"  File: {suggestion['file']}")
+
+    if avg_time > 60:
+        click.echo(f"\nPer-iteration time is high ({avg_time:.1f}s). Consider:")
+        click.echo("  1. Increasing processor count (--n-procs)")
+        click.echo("  2. Checking mesh quality with 'of-optimizer check'")
+        click.echo("  3. Reviewing fvSolution convergence settings")
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+@click.option("--max-iter", default=10, help="Maximum iterations")
+@click.option("--confirm/--auto", default=True, help="Confirmation mode (default: confirm)")
+def optimize(case_path: str, max_iter: int, confirm: bool):
+    """Run full iterative optimization."""
+    case_dir = Path(case_path)
+    optimize_dir = case_dir / ".optimize"
+    optimize_dir.mkdir(exist_ok=True)
+
+    state = create_initial_state(case_path, max_iter=max_iter, confirm=confirm)
+
+    with SqliteSaver.from_conn_string(str(optimize_dir / "checkpoints.db")) as checkpointer:
+        app = build_graph(checkpointer)
+        config = {"configurable": {"thread_id": case_dir.name}}
+
+        for event in app.stream(state, config):
+            for node_name, node_state in event.items():
+                click.echo(f"[{node_name}] phase={node_state.get('phase', '?')}")
+
+                pending = node_state.get("pending_confirmations", [])
+                if pending and confirm:
+                    for item in pending:
+                        click.echo(f"\n  [{item.get('type', '?').upper()}] {item.get('message', '')}")
+                        if item.get("type") == "fatal":
+                            click.echo("  Fatal error - stopping. Fix manually and resume.")
+                            return
+                        answer = click.confirm("  Apply suggestions?", default=True)
+                        if answer:
+                            click.echo("  Confirmed, continuing...")
+                        else:
+                            click.echo("  Skipped, continuing...")
+
+        click.echo(f"\nOptimization complete. Report: {optimize_dir / 'report.html'}")
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+def report(case_path: str):
+    """Generate HTML report for a case."""
+    from of_optimizer.report.builder import build_report
+
+    path = build_report(case_path)
+    click.echo(f"Report generated: {path}")
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
+def resume(case_path: str):
+    """Resume a previously interrupted optimization."""
+    case_dir = Path(case_path)
+    checkpoint_path = case_dir / ".optimize" / "checkpoints.db"
+    if not checkpoint_path.exists():
+        click.echo("No checkpoint found. Use 'optimize' to start a new run.")
+        return
+
+    with SqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+        app = build_graph(checkpointer)
+        config = {"configurable": {"thread_id": case_dir.name}}
+        for event in app.stream(None, config):
+            click.echo(f"Resumed: {event}")
+    click.echo("Resume complete.")
+
+
+if __name__ == "__main__":
+    main()
