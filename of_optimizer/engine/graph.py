@@ -1,6 +1,8 @@
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.sqlite import SqliteSaver
 from of_optimizer.engine.state import OptimizationState
+from of_optimizer.engine.nodes.precheck import precheck_node
+from of_optimizer.engine.nodes.mesh_optimize import mesh_optimize_node
 
 
 def create_initial_state(case_path: str, max_iter: int = 10,
@@ -17,17 +19,6 @@ def create_initial_state(case_path: str, max_iter: int = 10,
         analysis_results={},
         completed=False,
     )
-
-
-def precheck_node(state: OptimizationState) -> OptimizationState:
-    state["phase"] = "mesh"
-    return state
-
-
-def mesh_optimize_node(state: OptimizationState) -> OptimizationState:
-    state["phase"] = "stability"
-    state["seq"] += 1
-    return state
 
 
 def stability_optimize_node(state: OptimizationState) -> OptimizationState:
