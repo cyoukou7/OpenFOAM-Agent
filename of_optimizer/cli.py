@@ -153,6 +153,60 @@ def efficiency(case_path: str, log_file: str, n_procs: int):
 
 @main.command()
 @click.argument("case_path", type=click.Path(exists=True))
+@click.option("--ref", type=click.Path(exists=True), required=True,
+              help="Reference data CSV file (x,y,z,{field}_target,tolerance)")
+@click.option("--metrics", default="T", help="Field to compare (e.g. T, U)")
+@click.option("--tol", type=float, default=0.02, help="Relative tolerance (default 0.02)")
+@click.option("--max-iter", default=5, help="Maximum iteration rounds")
+@click.option("--apply/--dry-run", default=False, help="Apply fixes automatically")
+def benchmark(case_path: str, ref: str, metrics: str, tol: float,
+              max_iter: int, apply: bool):
+    """Precision benchmark against commercial tool reference data."""
+    from of_optimizer.modules.benchmark import load_ref_csv
+    from of_optimizer.engine.graph import build_graph, create_initial_state
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    case_dir = Path(case_path)
+    ref_points = load_ref_csv(ref)
+
+    click.echo(f"=== Benchmark: {len(ref_points)} reference points ===")
+
+    if not apply:
+        click.echo(f"Field: {metrics}")
+        click.echo(f"Tolerance: {tol * 100:.1f}%")
+        click.echo(f"Max iterations: {max_iter}")
+        for i, pt in enumerate(ref_points[:5]):
+            click.echo(f"  Point {i}: ({pt['x']}, {pt['y']}, {pt['z']}) "
+                       f"target={pt.get(metrics + '_target', '?')}")
+        if len(ref_points) > 5:
+            click.echo(f"  ... and {len(ref_points) - 5} more")
+        click.echo("\nUse --apply to run iterative optimization.")
+        return
+
+    optimize_dir = case_dir / ".optimize"
+    optimize_dir.mkdir(exist_ok=True)
+
+    from of_optimizer.engine.graph import build_graph, create_initial_state
+    state = create_initial_state(case_path, max_iter=max_iter, confirm=False)
+    state["benchmark_csv"] = ref
+    state["benchmark_field"] = metrics
+    state["benchmark_tol"] = tol
+
+    with SqliteSaver.from_conn_string(str(optimize_dir / "checkpoints.db")) as cp:
+        app = build_graph(cp, enable_benchmark=True)
+        config = {"configurable": {"thread_id": case_dir.name}}
+
+        for event in app.stream(state, config):
+            for node_name, node_state in event.items():
+                if node_name == "__interrupt__":
+                    continue
+                click.echo(f"[{node_name}] phase={node_state.get('phase', '?')}")
+
+    click.echo(f"\nReport: {optimize_dir / 'report.html'}")
+
+
+@main.command()
+@click.argument("case_path", type=click.Path(exists=True))
 @click.option("--max-iter", default=10, help="Maximum iterations")
 @click.option("--confirm/--auto", default=True, help="Confirmation mode (default: confirm)")
 def optimize(case_path: str, max_iter: int, confirm: bool):

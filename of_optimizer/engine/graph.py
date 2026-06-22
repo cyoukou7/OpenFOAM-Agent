@@ -25,7 +25,7 @@ def create_initial_state(case_path: str, max_iter: int = 10,
     )
 
 
-def build_graph(checkpointer: SqliteSaver) -> StateGraph:
+def build_graph(checkpointer: SqliteSaver, enable_benchmark: bool = False) -> StateGraph:
     graph = StateGraph(OptimizationState)
 
     graph.add_node("precheck", precheck_node)
@@ -39,8 +39,16 @@ def build_graph(checkpointer: SqliteSaver) -> StateGraph:
     graph.add_edge("precheck", "mesh_optimize")
     graph.add_edge("mesh_optimize", "stability_optimize")
     graph.add_edge("stability_optimize", "efficiency_optimize")
-    graph.add_edge("efficiency_optimize", "convergence_verify")
-    graph.add_edge("convergence_verify", "generate_report")
-    graph.add_edge("generate_report", END)
 
+    if enable_benchmark:
+        from of_optimizer.engine.nodes.benchmark_optimize import benchmark_optimize_node
+        graph.add_node("benchmark_optimize", benchmark_optimize_node)
+        graph.add_edge("efficiency_optimize", "benchmark_optimize")
+        graph.add_edge("benchmark_optimize", "convergence_verify")
+        graph.add_edge("convergence_verify", "generate_report")
+    else:
+        graph.add_edge("efficiency_optimize", "convergence_verify")
+        graph.add_edge("convergence_verify", "generate_report")
+
+    graph.add_edge("generate_report", END)
     return graph.compile(checkpointer=checkpointer)
