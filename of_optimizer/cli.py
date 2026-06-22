@@ -207,5 +207,13 @@ def resume(case_path: str):
     click.echo("Resume complete.")
 
 
+@main.command()
+def mcp_serve():
+    """Start MCP server for of-optimizer (OMO / Claude Code / Cursor integration)."""
+    from of_optimizer.mcp.server import create_mcp_server
+    server = create_mcp_server()
+    server.run()
+
+
 if __name__ == "__main__":
     main()
