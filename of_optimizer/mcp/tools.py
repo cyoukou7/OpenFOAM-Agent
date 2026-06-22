@@ -41,11 +41,49 @@ def start_optimize(case_path: str, target: dict | None = None,
     return run_id
 
 
-def get_status(run_id: str) -> dict:
+def _find_state_db(case_path: str | None = None) -> str | None:
+    """Locate state.db from a case path or by searching current directory."""
+    if case_path:
+        db_path = Path(case_path) / ".optimize" / "state.db"
+        if db_path.exists():
+            return str(db_path)
+    for optimize_dir in Path(".").glob("**/.optimize/state.db"):
+        return str(optimize_dir)
+    return None
+
+
+def get_status(run_id: str, case_path: str | None = None) -> dict:
     """Query the status of an optimization run."""
-    return {"run_id": run_id, "status": "running", "phase": "unknown"}
+    db_path = _find_state_db(case_path)
+    if not db_path:
+        return {"run_id": run_id, "status": "unknown", "phase": "unknown", "error": "No state.db found"}
+
+    from of_optimizer.state.db import StateDB
+    db = StateDB(db_path)
+    try:
+        rows = db.conn.execute(
+            "SELECT phase, seq, success FROM iteration WHERE run_id=? ORDER BY seq DESC LIMIT 1",
+            (run_id,)
+        ).fetchall()
+        if rows:
+            row = rows[0]
+            return {
+                "run_id": run_id,
+                "status": "completed" if row["seq"] >= 0 and row["success"] else "failed",
+                "phase": row["phase"],
+                "seq": row["seq"],
+            }
+        return {"run_id": run_id, "status": "running", "phase": "precheck"}
+    finally:
+        db.close()
 
 
-def get_report(run_id: str) -> str:
+def get_report(run_id: str, case_path: str | None = None) -> str:
     """Get the HTML report path for a completed run."""
-    return f".optimize/report.html (run_id={run_id})"
+    if case_path:
+        report_path = Path(case_path) / ".optimize" / "report.html"
+        if report_path.exists():
+            return str(report_path)
+    for report_path in Path(".").glob("**/.optimize/report.html"):
+        return str(report_path)
+    return f".optimize/report.html (not found for run_id={run_id})"

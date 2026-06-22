@@ -34,7 +34,7 @@
     <div class="card">
         <h2>Iteration Details</h2>
         {% for iter in iterations %}
-        <details><summary>Iteration {{ iter.seq }} ?{{ iter.phase }}</summary><pre>{{ iter.detail }}</pre></details>
+        <details><summary>Iteration {{ iter.seq }} — {{ iter.phase }}</summary><pre>{{ iter.detail }}</pre></details>
         {% endfor %}
     </div>
     <div class="card">

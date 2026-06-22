@@ -34,15 +34,21 @@ def mesh_optimize_node(state: OptimizationState) -> OptimizationState:
                 "message": f"Fatal skewness: {metrics.overall.get('maxSkewness')}. Manual fix required.",
                 "issues": metrics.issues
             }]
+            state["phase"] = "mesh"
+            interrupt({"type": "fatal", "message": f"Fatal mesh issue: maxSkewness={metrics.overall.get('maxSkewness')}. Manual fix required."})
             return state
 
         if metrics.has_p1_issue() and state["confirm"]:
             state["metrics"] = metrics.model_dump()
+            diff = {k: metrics.overall.get(k) for k in ["maxNonOrthogonality", "maxSkewness", "maxAspectRatio"] if metrics.overall.get(k, 0) > 0}
             state["pending_confirmations"] = [{
                 "type": "p1",
                 "message": f"Severe non-orthogonality: {metrics.overall.get('maxNonOrthogonality')}. LLM analysis needed.",
                 "issues": metrics.issues,
+                "diff": diff,
             }]
+            state["phase"] = "mesh"
+            interrupt({"type": "p1", "message": f"P1 mesh issue: nonOrtho={metrics.overall.get('maxNonOrthogonality')}. Confirm to proceed with auto-fix?", "diff": diff})
             return state
 
         if metrics.has_p2_issue() or metrics.overall.get("maxAspectRatio", 0) > 100:
